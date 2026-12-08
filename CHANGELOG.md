@@ -5,6 +5,20 @@ A section here for a version, if there is one, is its release notes;
 notes are the commit subjects since the last tag. Write for someone who has the
 app and not the source: what changed for them, not which files moved.
 
+## 0.1.18
+
+**Use your own Google Cloud client for Gmail.** If signing in with Google
+doesn't let you in, or you'd rather your mail went through a Google project you
+control, open Settings → Accounts, choose the Gmail account, and click "Use
+your own Google Cloud client". Paste the client ID and secret, then press
+"Sign in with Google". Each account keeps its own client, and your other
+accounts keep using Spool's. [The README](https://github.com/wes/spool#using-your-own-google-cloud-client)
+walks through creating a client in the Google Cloud console, which takes
+about five minutes.
+
+**Fixed:** if you edited a Gmail account and signed in as a different address,
+Save used to bring back the old address's sign-in. It now keeps the new one.
+
 ## 0.1.17
 
 **Claude, as well as ChatGPT.** Settings → AI can now use Claude, with an API
