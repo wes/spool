@@ -44,6 +44,11 @@ pub enum Slot {
     Password,
     /// The OAuth refresh token: long-lived, and the one most worth protecting.
     RefreshToken,
+    /// The Google Cloud client an account signed in with, when it brought
+    /// its own rather than using the app's. Belongs with
+    /// [`Slot::RefreshToken`]: Google honours a token only from the client
+    /// that obtained it.
+    GoogleClient,
     /// The ChatGPT sign-in the writing tools use. Not a mail account's, so
     /// it is kept out of [`Slot::ALL`] and stored under a fixed name.
     ChatGpt,
@@ -65,6 +70,7 @@ impl Slot {
         match self {
             Slot::Password => "spool",
             Slot::RefreshToken => "spool-refresh-token",
+            Slot::GoogleClient => "spool-google-client",
             Slot::ChatGpt => "spool-chatgpt",
             Slot::Claude => "spool-claude",
             Slot::ClientSource => "spool-client-source",
@@ -81,13 +87,13 @@ impl Slot {
         match self {
             Slot::Password => Some("mailbox"),
             Slot::RefreshToken => Some("mailbox-refresh-token"),
-            Slot::ChatGpt | Slot::Claude | Slot::ClientSource => None,
+            Slot::GoogleClient | Slot::ChatGpt | Slot::Claude | Slot::ClientSource => None,
         }
     }
 
     /// The slots a mail account can have, which removing or renaming one
     /// walks through.
-    pub const ALL: [Slot; 2] = [Slot::Password, Slot::RefreshToken];
+    pub const ALL: [Slot; 3] = [Slot::Password, Slot::RefreshToken, Slot::GoogleClient];
 }
 
 /// True when secrets go to a real keychain rather than a file.
@@ -357,7 +363,7 @@ mod tests {
 
     #[test]
     fn no_slot_reuses_another_slots_name_across_the_rename() {
-        let mut names: Vec<_> = [Slot::Password, Slot::RefreshToken, Slot::ChatGpt]
+        let mut names: Vec<_> = [Slot::Password, Slot::RefreshToken, Slot::GoogleClient, Slot::ChatGpt]
             .iter()
             .flat_map(|s| std::iter::once(s.service()).chain(s.legacy_service()))
             .collect();
@@ -369,7 +375,7 @@ mod tests {
 
     #[test]
     fn the_slots_do_not_share_a_service_name() {
-        let slots = [Slot::Password, Slot::RefreshToken, Slot::ChatGpt];
+        let slots = [Slot::Password, Slot::RefreshToken, Slot::GoogleClient, Slot::ChatGpt];
         let mut names: Vec<_> = slots.iter().map(|s| s.service()).collect();
         names.sort_unstable();
         names.dedup();

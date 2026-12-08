@@ -422,13 +422,17 @@ impl AccountConfig {
         host == "smtp.gmail.com" || host == "smtp.googlemail.com"
     }
 
-    /// The OAuth client Spool itself signs in with.
+    /// The OAuth client this account's refresh token belongs to.
     ///
-    /// A property of the build rather than of the account: every Google
-    /// account here goes through the same registered client, which is what
-    /// makes signing in one button instead of a trip to a cloud console.
+    /// Normally the build's own, which is what makes signing in one button
+    /// instead of a trip to a cloud console. An account signed in with a
+    /// client of the user's own has it stored beside its token, and that one
+    /// wins — the token is useless with any other.
     pub fn oauth_client(&self) -> Result<ClientCredentials> {
-        ClientCredentials::bundled()
+        match ClientCredentials::stored(&self.email)? {
+            Some(own) => Ok(own),
+            None => ClientCredentials::bundled(),
+        }
     }
 
     /// Whether a credential is available without going to the network.

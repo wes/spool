@@ -502,8 +502,8 @@ so in the pane.
 
 Google sign-in needs an OAuth client, and it belongs to *the app*, not to the
 user — that is what makes setup one button instead of a trip to a cloud
-console. A build with no client says so in the pane, and the sign-in button
-does nothing.
+console. A build with no client of its own asks for
+[one of yours](#using-your-own-google-cloud-client) in the pane instead.
 
 To give a build one: in the [Google Cloud console](https://console.cloud.google.com/apis/credentials),
 enable the Gmail API and create an OAuth client of type **Desktop app**, then
@@ -524,6 +524,43 @@ checks the `state` on the way back. The scope requested is
 `https://mail.google.com/`, the only one that reaches IMAP and SMTP. The
 refresh token goes to the keychain; the hour-long access token is kept in
 memory and never written down.
+
+### Using your own Google Cloud client
+
+Google treats `https://mail.google.com/` as a *restricted* scope. Until an app
+passes Google's review for it, only a limited number of people can sign in
+with that app's client. If you are not one of them, or would rather your mail
+went through a Google project you control, give the account a client of your
+own. It takes about five minutes in the
+[Google Cloud console](https://console.cloud.google.com/):
+
+1. Create a project, or pick one you have.
+2. Under **APIs & Services → Library**, turn on the **Gmail API**.
+3. Open **Google Auth Platform**. The first time, it asks for an app name and
+   a contact address; anything will do. For the audience, pick **External**,
+   then add your Gmail address under **Audience → Test users**.
+4. Under **Clients**, create a client with the application type
+   **Desktop app**, and copy its client ID and client secret.
+5. In Spool, open **Settings → Accounts** and choose the Gmail account (or add
+   one). Click **Use your own Google Cloud client**, paste the two values, and
+   press **Sign in with Google**. Google warns that it hasn't verified the
+   app. The app is yours, so continue.
+
+Two things worth knowing:
+
+- **While the project's publishing status is Testing, Google ends the sign-in
+  after 7 days**, and Spool asks you to sign in again. To stop that, press
+  **Publish app** on the **Audience** page. For your own use there is nothing
+  to submit: Google lets up to 100 people use an unverified app, and you
+  click past the same warning once.
+- **On Google Workspace**, choose **Internal** as the audience instead. Only
+  accounts in your organization can use it, but there is no warning, no test
+  user list, and no 7-day limit.
+
+The client is stored per account, in the keychain next to that account's
+sign-in, so other accounts keep using Spool's. A sign-in only works with the
+client that made it, so changing the client, or going back to Spool's with
+**Use Spool's client instead**, means pressing **Sign in with Google** again.
 
 ### The file
 

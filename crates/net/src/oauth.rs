@@ -23,10 +23,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use futures::AsyncReadExt;
 use futures::io::AsyncWriteExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::encoding::{base64_url, base64_decode, random_bytes, sha256};
 use crate::http;
+use crate::secrets::{self, Slot};
 
 const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_HOST: &str = "oauth2.googleapis.com";
@@ -59,7 +60,9 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 /// app* under APIs & Services in a Google Cloud project with the Gmail API
 /// enabled, then either export those two variables before `cargo build` or
 /// paste the values in here — that is the whole configuration, and afterwards
-/// signing in is one button for the user.
+/// signing in is one button for the user. A user can also bring their own
+/// client for one account, in the settings pane; see
+/// [`ClientCredentials::stored`].
 ///
 /// A desktop client's secret is not a secret in the usual sense. Google says
 /// so outright: it ships inside every copy of the application, so it cannot be
@@ -71,13 +74,75 @@ const BUILT_IN_CLIENT_ID: &str = "";
 const BUILT_IN_CLIENT_SECRET: &str = "";
 
 /// The credentials identifying *the app* to Google, as opposed to the user.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientCredentials {
     pub client_id: String,
     pub client_secret: String,
 }
 
+/// How every Google OAuth client ID ends.
+const CLIENT_ID_SUFFIX: &str = ".apps.googleusercontent.com";
+
 impl ClientCredentials {
+    /// A client someone pasted in from their own Google Cloud project.
+    ///
+    /// Checked here rather than left to the consent screen, because Google's
+    /// answer to a wrong string is an error page that does not say which of
+    /// the two was wrong. Swapping them is the usual mistake, and the ID's
+    /// fixed ending is what gives it away.
+    pub fn own(client_id: &str, client_secret: &str) -> Result<Self> {
+        let (client_id, client_secret) = (client_id.trim(), client_secret.trim());
+
+        if client_id.is_empty() {
+            bail!("enter the client ID from your Google Cloud project");
+        }
+        if !client_id.ends_with(CLIENT_ID_SUFFIX) || client_id.contains(char::is_whitespace) {
+            bail!("that client ID does not look right — a Google client ID ends in {CLIENT_ID_SUFFIX}");
+        }
+        if client_secret.is_empty() {
+            bail!("enter the client secret that goes with the client ID");
+        }
+        if client_secret.contains(char::is_whitespace) {
+            bail!("the client secret has a space in it — paste it again from the Google Cloud console");
+        }
+
+        Ok(Self { client_id: client_id.to_string(), client_secret: client_secret.to_string() })
+    }
+
+    /// The client an account signed in with, when it was not the built-in one.
+    ///
+    /// Google ties a refresh token to the client that obtained it: present it
+    /// with any other and the refresh fails. So a client of one's own is kept
+    /// next to the token, under the same address, and written at the same
+    /// moment — never in `accounts.toml`, where a draft that was never saved
+    /// could leave the file naming one client and the keychain holding a token
+    /// from another.
+    ///
+    /// `None` means the account uses [`ClientCredentials::bundled`].
+    pub fn stored(account: &str) -> Result<Option<Self>> {
+        let Some(json) = secrets::load(Slot::GoogleClient, account)? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&json).map(Some).with_context(|| {
+            format!(
+                "the Google client stored for {account} could not be read — sign in with \
+                 Google again in Settings \u{203a} Accounts"
+            )
+        })
+    }
+
+    /// Records which client a sign-in used. `None` is the built-in one, which
+    /// is recorded by storing nothing.
+    pub fn remember(account: &str, client: Option<&Self>) -> Result<()> {
+        match client {
+            Some(client) => {
+                let json = serde_json::to_string(client).context("serializing the client")?;
+                secrets::store(Slot::GoogleClient, account, &json)
+            }
+            None => secrets::delete(Slot::GoogleClient, account),
+        }
+    }
+
     /// The client this build signs in with.
     ///
     /// Three places, in order: the environment at run time, the environment at
@@ -602,6 +667,52 @@ mod tests {
         // to in a launcher script. Neither is a client.
         assert_eq!(resolve("SPOOL_TEST_UNSET_VARIABLE", "   "), None);
         assert_eq!(resolve("SPOOL_TEST_UNSET_VARIABLE", " baked "), Some("baked".into()));
+    }
+
+    #[test]
+    fn a_client_of_ones_own_is_checked_before_it_reaches_google() {
+        let id = "1234-abc.apps.googleusercontent.com";
+
+        // Whitespace from a copy-paste is forgiven at the ends.
+        let client = ClientCredentials::own(&format!(" {id}\n"), " GOCSPX-secret ").unwrap();
+        assert_eq!(client.client_id, id);
+        assert_eq!(client.client_secret, "GOCSPX-secret");
+
+        // The usual mistake: the two pasted into each other's fields.
+        let error = ClientCredentials::own("GOCSPX-secret", id).unwrap_err().to_string();
+        assert!(error.contains(CLIENT_ID_SUFFIX), "{error}");
+
+        assert!(ClientCredentials::own("", "s").is_err(), "no ID");
+        assert!(ClientCredentials::own(id, "  ").is_err(), "no secret");
+        assert!(ClientCredentials::own(id, "GOCSPX secret").is_err(), "a broken paste");
+    }
+
+    #[test]
+    fn a_stored_client_reads_back_as_it_was_written() {
+        // What `remember` writes is what `stored` parses, as a string, so
+        // the keychain only ever sees text.
+        let client = ClientCredentials {
+            client_id: "1234-abc.apps.googleusercontent.com".into(),
+            client_secret: "GOCSPX-\u{e9}".into(),
+        };
+        let json = serde_json::to_string(&client).unwrap();
+        assert_eq!(serde_json::from_str::<ClientCredentials>(&json).unwrap(), client);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_client_is_remembered_per_address_and_forgotten_with_it() {
+        let account = format!("spool-oauth-test-{}@example.invalid", std::process::id());
+        let client = ClientCredentials::own("1234-abc.apps.googleusercontent.com", "s").unwrap();
+
+        assert_eq!(ClientCredentials::stored(&account).unwrap(), None, "starts on the built-in");
+
+        ClientCredentials::remember(&account, Some(&client)).unwrap();
+        assert_eq!(ClientCredentials::stored(&account).unwrap(), Some(client));
+
+        // Signing in again with the built-in client takes it away.
+        ClientCredentials::remember(&account, None).unwrap();
+        assert_eq!(ClientCredentials::stored(&account).unwrap(), None);
     }
 
     #[test]
